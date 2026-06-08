@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn2:definitions
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:bpmn2="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+  xmlns:drools="http://www.jboss.org/drools"
+  id="rejection-flow-definitions"
+  targetNamespace="http://www.omg.org/bpmn20"
+  exporter="jBPM Process Modeler" exporterVersion="2.0">
+
+  <bpmn2:itemDefinition id="_rej_claimIdItem"       structureRef="String"/>
+  <bpmn2:itemDefinition id="_rej_claimantEmailItem" structureRef="String"/>
+  <bpmn2:itemDefinition id="_rej_claimantNameItem"  structureRef="String"/>
+  <bpmn2:itemDefinition id="_rej_rejectedByItem"    structureRef="String"/>
+  <bpmn2:itemDefinition id="_rej_commentsItem"      structureRef="String"/>
+  <bpmn2:itemDefinition id="_rej_statusItem"        structureRef="String"/>
+  <bpmn2:itemDefinition id="_rej_rejectionReasonItem" structureRef="String"/>
+
+  <!--
+    Sub-process: Rejection Flow
+    Reusable rejection sequence called whenever a claim is rejected at any stage.
+    Inputs  : claimId, claimantEmail, claimantName, rejectedBy (e.g. "Policy Validation" | "Operations" | "Manager" | "Finance"), comments
+    Outputs : status = "REJECTED", rejectionReason (set internally)
+    The parent passes `rejectedBy` and `comments` as input variables before calling this sub-process.
+  -->
+  <bpmn2:process id="SubProcess.RejectionFlow"
+                 drools:packageName="com.ashwaq.travel_claim"
+                 drools:version="2.0"
+                 drools:adHoc="false"
+                 name="RejectionFlow"
+                 isExecutable="true"
+                 processType="Public">
+
+    <bpmn2:property id="claimId"         itemSubjectRef="_rej_claimIdItem"         name="claimId"/>
+    <bpmn2:property id="claimantEmail"   itemSubjectRef="_rej_claimantEmailItem"   name="claimantEmail"/>
+    <bpmn2:property id="claimantName"    itemSubjectRef="_rej_claimantNameItem"    name="claimantName"/>
+    <bpmn2:property id="rejectedBy"      itemSubjectRef="_rej_rejectedByItem"      name="rejectedBy"/>
+    <bpmn2:property id="comments"        itemSubjectRef="_rej_commentsItem"        name="comments"/>
+    <bpmn2:property id="status"          itemSubjectRef="_rej_statusItem"          name="status"/>
+    <bpmn2:property id="rejectionReason" itemSubjectRef="_rej_rejectionReasonItem" name="rejectionReason"/>
+
+    <!-- Sequence flows -->
+    <bpmn2:sequenceFlow id="sf_rej_start_to_set"    sourceRef="rej_start"         targetRef="rej_script_set_status"/>
+    <bpmn2:sequenceFlow id="sf_rej_set_to_email"    sourceRef="rej_script_set_status"  targetRef="rej_script_send_email"/>
+    <bpmn2:sequenceFlow id="sf_rej_email_to_end"    sourceRef="rej_script_send_email"  targetRef="rej_end"/>
+
+    <!-- Start -->
+    <bpmn2:startEvent id="rej_start" name="Rejection Start">
+      <bpmn2:outgoing>sf_rej_start_to_set</bpmn2:outgoing>
+    </bpmn2:startEvent>
+
+    <!-- Script: Set status REJECTED and build rejection reason -->
+    <bpmn2:scriptTask id="rej_script_set_status" name="Set status - Rejected" scriptFormat="http://www.javascript.com/javascript">
+      <bpmn2:incoming>sf_rej_start_to_set</bpmn2:incoming>
+      <bpmn2:outgoing>sf_rej_set_to_email</bpmn2:outgoing>
+      <bpmn2:script><![CDATA[
+kcontext.setVariable("status", "REJECTED");
+var rejectedBy = kcontext.getVariable("rejectedBy") || "Unknown";
+var comments   = kcontext.getVariable("comments")   || "";
+var reason = "Rejected by " + rejectedBy + (comments ? (": " + comments) : "");
+kcontext.setVariable("rejectionReason", reason);
+var claimId = kcontext.getVariable("claimId");
+print("[REJECTED-" + rejectedBy.toUpperCase().replace(/ /g,"_") + "] claimId=" + claimId);
+      ]]></bpmn2:script>
+    </bpmn2:scriptTask>
+
+    <!-- Script: Send rejection email -->
+    <bpmn2:scriptTask id="rej_script_send_email" name="Send email - Claim Rejected" scriptFormat="http://www.javascript.com/javascript">
+      <bpmn2:incoming>sf_rej_set_to_email</bpmn2:incoming>
+      <bpmn2:outgoing>sf_rej_email_to_end</bpmn2:outgoing>
+      <bpmn2:script><![CDATA[
+var claimId       = kcontext.getVariable("claimId");
+var claimantEmail = kcontext.getVariable("claimantEmail");
+var claimantName  = kcontext.getVariable("claimantName");
+var reason        = kcontext.getVariable("rejectionReason");
+var rejectedBy    = kcontext.getVariable("rejectedBy") || "Unknown";
+
+var payload = JSON.stringify({
+  template_id : "claim_rejected",
+  to_email    : claimantEmail,
+  variables   : {
+    claimant_name    : claimantName,
+    claim_id         : claimId,
+    rejection_reason : reason,
+    rejected_by      : rejectedBy,
+    status           : "REJECTED"
+  }
+});
+
+var url  = new java.net.URL("http://localhost:3000/internal/send-email");
+var conn = url.openConnection();
+conn.setRequestMethod("POST");
+conn.setRequestProperty("Content-Type", "application/json");
+conn.setDoOutput(true);
+var os = conn.getOutputStream();
+os.write(new java.lang.String(payload).getBytes("UTF-8"));
+os.flush(); os.close();
+var code = conn.getResponseCode();
+print("[EMAIL-REJECTED] claimId=" + claimId + " rejectedBy=" + rejectedBy + " HTTP=" + code);
+conn.disconnect();
+      ]]></bpmn2:script>
+    </bpmn2:scriptTask>
+
+    <!-- End (terminate) -->
+    <bpmn2:endEvent id="rej_end" name="Claim Rejected">
+      <bpmn2:incoming>sf_rej_email_to_end</bpmn2:incoming>
+      <bpmn2:terminateEventDefinition id="_rej_terminate"/>
+    </bpmn2:endEvent>
+
+  </bpmn2:process>
+
+  <bpmndi:BPMNDiagram id="rej_diagram">
+    <bpmndi:BPMNPlane bpmnElement="SubProcess.RejectionFlow">
+      <bpmndi:BPMNShape id="shape_rej_start"       bpmnElement="rej_start">             <dc:Bounds x="100" y="200" width="56"  height="56"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="shape_rej_set_status"  bpmnElement="rej_script_set_status"> <dc:Bounds x="220" y="188" width="160" height="60"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="shape_rej_send_email"  bpmnElement="rej_script_send_email"> <dc:Bounds x="450" y="188" width="160" height="60"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="shape_rej_end"         bpmnElement="rej_end">               <dc:Bounds x="680" y="200" width="56"  height="56"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="e_rej_1" bpmnElement="sf_rej_start_to_set">  <di:waypoint x="156" y="228"/><di:waypoint x="220" y="218"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="e_rej_2" bpmnElement="sf_rej_set_to_email">  <di:waypoint x="380" y="218"/><di:waypoint x="450" y="218"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="e_rej_3" bpmnElement="sf_rej_email_to_end">  <di:waypoint x="610" y="218"/><di:waypoint x="680" y="228"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+
+</bpmn2:definitions>

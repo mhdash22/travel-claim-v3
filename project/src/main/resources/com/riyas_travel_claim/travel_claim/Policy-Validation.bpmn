@@ -1,0 +1,263 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn2:definitions
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:bpmn2="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+  xmlns:bpsim="http://www.bpsim.org/schemas/1.0"
+  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+  xmlns:drools="http://www.jboss.org/drools"
+  id="policy-validation-definitions"
+  xsi:schemaLocation="http://www.omg.org/spec/BPMN/20100524/MODEL BPMN20.xsd http://www.jboss.org/drools drools.xsd http://www.bpsim.org/schemas/1.0 bpsim.xsd"
+  exporter="jBPM Process Modeler" exporterVersion="2.0"
+  targetNamespace="http://www.omg.org/bpmn20">
+
+  <!-- Item definitions — your flat variable names, reference-style item ID suffixes -->
+  <bpmn2:itemDefinition id="_pv_claimIdItem"          structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_claimAmountItem"      structureRef="Float"/>
+  <bpmn2:itemDefinition id="_pv_claimTypeItem"        structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_policyNumberItem"     structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_policyTypeItem"       structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_claimantEmailItem"    structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_claimantNameItem"     structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_validationResultItem" structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_httpStatusItem"       structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_rejectedByItem"       structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_commentsItem"         structureRef="String"/>
+  <!-- REST task I/O items — reference-style field names (ContentData, HandleResponseErrors) -->
+  <bpmn2:itemDefinition id="_pv_UrlItem"                  structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_MethodItem"               structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_ContentTypeItem"          structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_ContentDataItem"          structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_HeadersItem"              structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_ConnectTimeoutItem"       structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_ReadTimeoutItem"          structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_HandleResponseErrorsItem" structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_ResultItem"               structureRef="String"/>
+  <bpmn2:itemDefinition id="_pv_StatusCodeItem"           structureRef="Object"/>
+
+  <!--
+    Process ID: Travel-Claim.Policy-Validation  (reference naming convention)
+    Variables : your flat names (claimId, validationResult, httpStatus, rejectedBy, comments)
+    Flow      : your logic (REST → parse script → gateway → valid end | prep reject → callActivity RejectionFlow → terminate end)
+    REST task : reference-style inputs (ContentData for body, HandleResponseErrors)
+    Conditions: your JavaScript style
+  -->
+  <bpmn2:process id="Travel-Claim.Policy-Validation"
+                 drools:packageName="com.riyas_travel_claim.travel_claim"
+                 drools:version="2.0"
+                 drools:adHoc="false"
+                 name="Policy-Validation"
+                 isExecutable="true"
+                 processType="Public">
+
+    <bpmn2:property id="claimId"          itemSubjectRef="_pv_claimIdItem"          name="claimId"/>
+    <bpmn2:property id="claimAmount"      itemSubjectRef="_pv_claimAmountItem"      name="claimAmount"/>
+    <bpmn2:property id="claimType"        itemSubjectRef="_pv_claimTypeItem"        name="claimType"/>
+    <bpmn2:property id="policyNumber"     itemSubjectRef="_pv_policyNumberItem"     name="policyNumber"/>
+    <bpmn2:property id="policyType"       itemSubjectRef="_pv_policyTypeItem"       name="policyType"/>
+    <bpmn2:property id="claimantEmail"    itemSubjectRef="_pv_claimantEmailItem"    name="claimantEmail"/>
+    <bpmn2:property id="claimantName"     itemSubjectRef="_pv_claimantNameItem"     name="claimantName"/>
+    <bpmn2:property id="validationResult" itemSubjectRef="_pv_validationResultItem" name="validationResult"/>
+    <bpmn2:property id="httpStatus"       itemSubjectRef="_pv_httpStatusItem"       name="httpStatus"/>
+    <bpmn2:property id="rejectedBy"       itemSubjectRef="_pv_rejectedByItem"       name="rejectedBy"/>
+    <bpmn2:property id="comments"         itemSubjectRef="_pv_commentsItem"         name="comments"/>
+
+    <!-- Sequence flows -->
+    <bpmn2:sequenceFlow id="sf_pv_start_to_rest"   sourceRef="pv_start"             targetRef="pv_task_validate"/>
+    <bpmn2:sequenceFlow id="sf_pv_rest_to_parse"   sourceRef="pv_task_validate"     targetRef="pv_script_parse"/>
+    <bpmn2:sequenceFlow id="sf_pv_parse_to_gw"     sourceRef="pv_script_parse"      targetRef="pv_gw_valid"/>
+    <bpmn2:sequenceFlow id="sf_pv_valid" name="Valid" sourceRef="pv_gw_valid"       targetRef="pv_end_valid">
+      <bpmn2:conditionExpression xsi:type="bpmn2:tFormalExpression"
+        language="http://www.javascript.com/javascript"><![CDATA[
+        return kcontext.getVariable("validationResult") === "VALID";
+      ]]></bpmn2:conditionExpression>
+    </bpmn2:sequenceFlow>
+    <bpmn2:sequenceFlow id="sf_pv_invalid" name="Invalid" sourceRef="pv_gw_valid"  targetRef="pv_script_prep_reject">
+      <bpmn2:conditionExpression xsi:type="bpmn2:tFormalExpression"
+        language="http://www.javascript.com/javascript"><![CDATA[
+        return kcontext.getVariable("validationResult") !== "VALID";
+      ]]></bpmn2:conditionExpression>
+    </bpmn2:sequenceFlow>
+    <bpmn2:sequenceFlow id="sf_pv_prep_to_rej" sourceRef="pv_script_prep_reject" targetRef="pv_call_rejection"/>
+    <bpmn2:sequenceFlow id="sf_pv_rej_to_end"  sourceRef="pv_call_rejection"     targetRef="pv_end_rejected"/>
+
+    <!-- START -->
+    <bpmn2:startEvent id="pv_start" name="Start policy validation">
+      <bpmn2:extensionElements>
+        <drools:metaData name="elementname"><drools:metaValue><![CDATA[Start policy validation]]></drools:metaValue></drools:metaData>
+      </bpmn2:extensionElements>
+      <bpmn2:outgoing>sf_pv_start_to_rest</bpmn2:outgoing>
+    </bpmn2:startEvent>
+
+    <!-- REST task: Policy Validate — reference field names (ContentData, HandleResponseErrors) -->
+    <bpmn2:task id="pv_task_validate" drools:taskName="Rest" name="Policy Validate">
+      <bpmn2:extensionElements>
+        <drools:metaData name="elementname"><drools:metaValue><![CDATA[Policy Validate]]></drools:metaValue></drools:metaData>
+      </bpmn2:extensionElements>
+      <bpmn2:incoming>sf_pv_start_to_rest</bpmn2:incoming>
+      <bpmn2:outgoing>sf_pv_rest_to_parse</bpmn2:outgoing>
+      <bpmn2:ioSpecification id="_pv_ioSpec">
+        <bpmn2:dataInput id="pv_Url"                  drools:dtype="String" itemSubjectRef="_pv_UrlItem"                  name="Url"/>
+        <bpmn2:dataInput id="pv_Method"               drools:dtype="String" itemSubjectRef="_pv_MethodItem"               name="Method"/>
+        <bpmn2:dataInput id="pv_ContentType"          drools:dtype="String" itemSubjectRef="_pv_ContentTypeItem"          name="ContentType"/>
+        <bpmn2:dataInput id="pv_ContentData"          drools:dtype="String" itemSubjectRef="_pv_ContentDataItem"          name="ContentData"/>
+        <bpmn2:dataInput id="pv_Headers"              drools:dtype="String" itemSubjectRef="_pv_HeadersItem"              name="Headers"/>
+        <bpmn2:dataInput id="pv_ConnectTimeout"       drools:dtype="String" itemSubjectRef="_pv_ConnectTimeoutItem"       name="ConnectTimeout"/>
+        <bpmn2:dataInput id="pv_ReadTimeout"          drools:dtype="String" itemSubjectRef="_pv_ReadTimeoutItem"          name="ReadTimeout"/>
+        <bpmn2:dataInput id="pv_HandleResponseErrors" drools:dtype="String" itemSubjectRef="_pv_HandleResponseErrorsItem" name="HandleResponseErrors"/>
+        <bpmn2:dataInput id="pv_TaskName"             drools:dtype="Object"                                               name="TaskName"/>
+        <bpmn2:dataOutput id="pv_Result"              drools:dtype="String" itemSubjectRef="_pv_ResultItem"               name="Result"/>
+        <bpmn2:dataOutput id="pv_StatusCode"          drools:dtype="Object" itemSubjectRef="_pv_StatusCodeItem"           name="StatusCode"/>
+        <bpmn2:inputSet>
+          <bpmn2:dataInputRefs>pv_Url</bpmn2:dataInputRefs>
+          <bpmn2:dataInputRefs>pv_Method</bpmn2:dataInputRefs>
+          <bpmn2:dataInputRefs>pv_ContentType</bpmn2:dataInputRefs>
+          <bpmn2:dataInputRefs>pv_ContentData</bpmn2:dataInputRefs>
+          <bpmn2:dataInputRefs>pv_Headers</bpmn2:dataInputRefs>
+          <bpmn2:dataInputRefs>pv_ConnectTimeout</bpmn2:dataInputRefs>
+          <bpmn2:dataInputRefs>pv_ReadTimeout</bpmn2:dataInputRefs>
+          <bpmn2:dataInputRefs>pv_HandleResponseErrors</bpmn2:dataInputRefs>
+          <bpmn2:dataInputRefs>pv_TaskName</bpmn2:dataInputRefs>
+        </bpmn2:inputSet>
+        <bpmn2:outputSet>
+          <bpmn2:dataOutputRefs>pv_Result</bpmn2:dataOutputRefs>
+          <bpmn2:dataOutputRefs>pv_StatusCode</bpmn2:dataOutputRefs>
+        </bpmn2:outputSet>
+      </bpmn2:ioSpecification>
+      <bpmn2:dataInputAssociation><bpmn2:targetRef>pv_Url</bpmn2:targetRef>
+        <bpmn2:assignment><bpmn2:from xsi:type="bpmn2:tFormalExpression"><![CDATA[http://localhost:3000/internal/validate-policy]]></bpmn2:from><bpmn2:to xsi:type="bpmn2:tFormalExpression">pv_Url</bpmn2:to></bpmn2:assignment>
+      </bpmn2:dataInputAssociation>
+      <bpmn2:dataInputAssociation><bpmn2:targetRef>pv_Method</bpmn2:targetRef>
+        <bpmn2:assignment><bpmn2:from xsi:type="bpmn2:tFormalExpression"><![CDATA[POST]]></bpmn2:from><bpmn2:to xsi:type="bpmn2:tFormalExpression">pv_Method</bpmn2:to></bpmn2:assignment>
+      </bpmn2:dataInputAssociation>
+      <bpmn2:dataInputAssociation><bpmn2:targetRef>pv_ContentType</bpmn2:targetRef>
+        <bpmn2:assignment><bpmn2:from xsi:type="bpmn2:tFormalExpression"><![CDATA[application/json]]></bpmn2:from><bpmn2:to xsi:type="bpmn2:tFormalExpression">pv_ContentType</bpmn2:to></bpmn2:assignment>
+      </bpmn2:dataInputAssociation>
+      <bpmn2:dataInputAssociation><bpmn2:targetRef>pv_ContentData</bpmn2:targetRef>
+        <bpmn2:assignment>
+          <bpmn2:from xsi:type="bpmn2:tFormalExpression"><![CDATA[{"policyNumber":"#{policyNumber}","claimType":"#{claimType}","claimAmount":#{claimAmount},"claimId":"#{claimId}"}]]></bpmn2:from>
+          <bpmn2:to xsi:type="bpmn2:tFormalExpression">pv_ContentData</bpmn2:to>
+        </bpmn2:assignment>
+      </bpmn2:dataInputAssociation>
+      <bpmn2:dataInputAssociation><bpmn2:targetRef>pv_ConnectTimeout</bpmn2:targetRef>
+        <bpmn2:assignment><bpmn2:from xsi:type="bpmn2:tFormalExpression"><![CDATA[30000]]></bpmn2:from><bpmn2:to xsi:type="bpmn2:tFormalExpression">pv_ConnectTimeout</bpmn2:to></bpmn2:assignment>
+      </bpmn2:dataInputAssociation>
+      <bpmn2:dataInputAssociation><bpmn2:targetRef>pv_ReadTimeout</bpmn2:targetRef>
+        <bpmn2:assignment><bpmn2:from xsi:type="bpmn2:tFormalExpression"><![CDATA[30000]]></bpmn2:from><bpmn2:to xsi:type="bpmn2:tFormalExpression">pv_ReadTimeout</bpmn2:to></bpmn2:assignment>
+      </bpmn2:dataInputAssociation>
+      <bpmn2:dataInputAssociation><bpmn2:targetRef>pv_HandleResponseErrors</bpmn2:targetRef>
+        <bpmn2:assignment><bpmn2:from xsi:type="bpmn2:tFormalExpression"><![CDATA[true]]></bpmn2:from><bpmn2:to xsi:type="bpmn2:tFormalExpression">pv_HandleResponseErrors</bpmn2:to></bpmn2:assignment>
+      </bpmn2:dataInputAssociation>
+      <bpmn2:dataInputAssociation><bpmn2:targetRef>pv_TaskName</bpmn2:targetRef>
+        <bpmn2:assignment><bpmn2:from xsi:type="bpmn2:tFormalExpression"><![CDATA[Rest]]></bpmn2:from><bpmn2:to xsi:type="bpmn2:tFormalExpression">pv_TaskName</bpmn2:to></bpmn2:assignment>
+      </bpmn2:dataInputAssociation>
+      <bpmn2:dataOutputAssociation><bpmn2:sourceRef>pv_Result</bpmn2:sourceRef><bpmn2:targetRef>validationResult</bpmn2:targetRef></bpmn2:dataOutputAssociation>
+      <bpmn2:dataOutputAssociation><bpmn2:sourceRef>pv_StatusCode</bpmn2:sourceRef><bpmn2:targetRef>httpStatus</bpmn2:targetRef></bpmn2:dataOutputAssociation>
+    </bpmn2:task>
+
+    <!-- Parse REST response — your script logic -->
+    <bpmn2:scriptTask id="pv_script_parse" name="Parse validation response"
+                      scriptFormat="http://www.javascript.com/javascript">
+      <bpmn2:extensionElements>
+        <drools:metaData name="elementname"><drools:metaValue><![CDATA[Parse validation response]]></drools:metaValue></drools:metaData>
+      </bpmn2:extensionElements>
+      <bpmn2:incoming>sf_pv_rest_to_parse</bpmn2:incoming>
+      <bpmn2:outgoing>sf_pv_parse_to_gw</bpmn2:outgoing>
+      <bpmn2:script><![CDATA[
+var raw = kcontext.getVariable("validationResult");
+print("[PV] Raw REST result: " + raw);
+var result  = "INVALID";
+var message = "Policy validation failed";
+try {
+    var parsed = JSON.parse(raw);
+    if (parsed && (parsed.status === "VALID" || parsed.validationResult === "VALID" || parsed.result === "VALID")) {
+        result  = "VALID";
+        message = parsed.message || "Policy is valid";
+    } else {
+        message = parsed.message || parsed.error || "Policy is invalid or inactive";
+    }
+} catch(e) {
+    if (raw && raw.indexOf("VALID") >= 0) { result = "VALID"; message = "Policy is valid"; }
+    else { message = "Could not parse validation response"; }
+}
+kcontext.setVariable("validationResult", result);
+print("[PV] validationResult=" + result + " | " + message);
+      ]]></bpmn2:script>
+    </bpmn2:scriptTask>
+
+    <!-- Gateway: Policy Valid? — your naming -->
+    <bpmn2:exclusiveGateway id="pv_gw_valid" name="Policy Valid?" gatewayDirection="Diverging">
+      <bpmn2:extensionElements>
+        <drools:metaData name="elementname"><drools:metaValue><![CDATA[Policy Valid?]]></drools:metaValue></drools:metaData>
+      </bpmn2:extensionElements>
+      <bpmn2:incoming>sf_pv_parse_to_gw</bpmn2:incoming>
+      <bpmn2:outgoing>sf_pv_valid</bpmn2:outgoing>
+      <bpmn2:outgoing>sf_pv_invalid</bpmn2:outgoing>
+    </bpmn2:exclusiveGateway>
+
+    <!-- Prep: Rejected by Policy — your script exactly -->
+    <bpmn2:scriptTask id="pv_script_prep_reject" name="Prep: Rejected by Policy"
+                      scriptFormat="http://www.javascript.com/javascript">
+      <bpmn2:extensionElements>
+        <drools:metaData name="elementname"><drools:metaValue><![CDATA[Prep: Rejected by Policy]]></drools:metaValue></drools:metaData>
+      </bpmn2:extensionElements>
+      <bpmn2:incoming>sf_pv_invalid</bpmn2:incoming>
+      <bpmn2:outgoing>sf_pv_prep_to_rej</bpmn2:outgoing>
+      <bpmn2:script><![CDATA[
+kcontext.setVariable("rejectedBy", "Policy Validation");
+kcontext.setVariable("comments",   "Invalid or inactive policy");
+      ]]></bpmn2:script>
+    </bpmn2:scriptTask>
+
+    <!-- callActivity: Rejection Flow — your calledElement -->
+    <bpmn2:callActivity id="pv_call_rejection" name="Rejection Flow"
+                        calledElement="SubProcess.RejectionFlow"
+                        drools:independent="false" drools:waitForCompletion="true">
+      <bpmn2:extensionElements>
+        <drools:metaData name="elementname"><drools:metaValue><![CDATA[Rejection Flow]]></drools:metaValue></drools:metaData>
+      </bpmn2:extensionElements>
+      <bpmn2:incoming>sf_pv_prep_to_rej</bpmn2:incoming>
+      <bpmn2:outgoing>sf_pv_rej_to_end</bpmn2:outgoing>
+    </bpmn2:callActivity>
+
+    <!-- Terminate end: rejected -->
+    <bpmn2:endEvent id="pv_end_rejected" name="Claim Rejected">
+      <bpmn2:extensionElements>
+        <drools:metaData name="elementname"><drools:metaValue><![CDATA[Claim Rejected]]></drools:metaValue></drools:metaData>
+      </bpmn2:extensionElements>
+      <bpmn2:incoming>sf_pv_rej_to_end</bpmn2:incoming>
+      <bpmn2:terminateEventDefinition id="_pv_terminate_rejected"/>
+    </bpmn2:endEvent>
+
+    <!-- Normal end: valid — parent continues -->
+    <bpmn2:endEvent id="pv_end_valid" name="Policy Valid">
+      <bpmn2:extensionElements>
+        <drools:metaData name="elementname"><drools:metaValue><![CDATA[Policy Valid]]></drools:metaValue></drools:metaData>
+      </bpmn2:extensionElements>
+      <bpmn2:incoming>sf_pv_valid</bpmn2:incoming>
+    </bpmn2:endEvent>
+
+  </bpmn2:process>
+
+  <bpmndi:BPMNDiagram id="pv_diagram">
+    <bpmndi:BPMNPlane bpmnElement="Travel-Claim.Policy-Validation">
+      <bpmndi:BPMNShape id="sh_pv_start"    bpmnElement="pv_start">             <dc:Bounds x="60"  y="200" width="56"  height="56"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="sh_pv_rest"     bpmnElement="pv_task_validate">     <dc:Bounds x="180" y="188" width="160" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="sh_pv_parse"    bpmnElement="pv_script_parse">      <dc:Bounds x="400" y="192" width="160" height="72"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="sh_pv_gw"       bpmnElement="pv_gw_valid">          <dc:Bounds x="630" y="200" width="56"  height="56"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="sh_pv_end"      bpmnElement="pv_end_valid">         <dc:Bounds x="760" y="200" width="56"  height="56"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="sh_pv_prep_rej" bpmnElement="pv_script_prep_reject"><dc:Bounds x="630" y="320" width="160" height="60"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="sh_pv_call_rej" bpmnElement="pv_call_rejection">    <dc:Bounds x="840" y="320" width="160" height="60"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="sh_pv_end_rej"  bpmnElement="pv_end_rejected">      <dc:Bounds x="1060" y="330" width="56" height="56"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="e_pv_1" bpmnElement="sf_pv_start_to_rest">  <di:waypoint x="116" y="228"/><di:waypoint x="180" y="228"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="e_pv_2" bpmnElement="sf_pv_rest_to_parse">  <di:waypoint x="340" y="228"/><di:waypoint x="400" y="228"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="e_pv_3" bpmnElement="sf_pv_parse_to_gw">   <di:waypoint x="560" y="228"/><di:waypoint x="630" y="228"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="e_pv_4" bpmnElement="sf_pv_valid">          <di:waypoint x="686" y="228"/><di:waypoint x="760" y="228"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="e_pv_5" bpmnElement="sf_pv_invalid">        <di:waypoint x="658" y="256"/><di:waypoint x="658" y="320"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="e_pv_6" bpmnElement="sf_pv_prep_to_rej">   <di:waypoint x="790" y="350"/><di:waypoint x="840" y="350"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="e_pv_7" bpmnElement="sf_pv_rej_to_end">    <di:waypoint x="1000" y="350"/><di:waypoint x="1060" y="358"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+
+</bpmn2:definitions>

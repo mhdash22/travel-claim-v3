@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn2:definitions
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:bpmn2="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+  xmlns:drools="http://www.jboss.org/drools"
+  id="clarification-flow-definitions"
+  targetNamespace="http://www.omg.org/bpmn20"
+  exporter="jBPM Process Modeler" exporterVersion="2.0">
+
+  <bpmn2:itemDefinition id="_clar_claimIdItem"              structureRef="String"/>
+  <bpmn2:itemDefinition id="_clar_claimantEmailItem"        structureRef="String"/>
+  <bpmn2:itemDefinition id="_clar_claimantNameItem"         structureRef="String"/>
+  <bpmn2:itemDefinition id="_clar_opsCommentsItem"          structureRef="String"/>
+  <bpmn2:itemDefinition id="_clar_clarificationLoopCountItem" structureRef="Integer"/>
+  <bpmn2:itemDefinition id="_clar_clarificationTextItem"    structureRef="String"/>
+  <bpmn2:itemDefinition id="_clar_TaskNameItem"             structureRef="Object"/>
+  <bpmn2:itemDefinition id="_clar_SkippableItem"            structureRef="Object"/>
+  <bpmn2:itemDefinition id="_clar_GroupIdItem"              structureRef="Object"/>
+  <bpmn2:itemDefinition id="_clar_DescriptionItem"          structureRef="Object"/>
+  <bpmn2:itemDefinition id="_clar_PriorityItem"             structureRef="Object"/>
+  <bpmn2:itemDefinition id="_clar_clarTextOutputItem"       structureRef="String"/>
+
+  <!--
+    Sub-process: Clarification Needed Flow
+    Triggered when ops requests CLARIFICATION.
+    Inputs  : claimId, claimantEmail, claimantName, opsComments, clarificationLoopCount
+    Outputs : clarificationText (the claimant's response), clarificationLoopCount (incremented)
+    After this sub-process completes, the parent loops back to Ops Review.
+  -->
+  <bpmn2:process id="SubProcess.ClarificationFlow"
+                 drools:packageName="com.ashwaq.travel_claim"
+                 drools:version="2.0"
+                 drools:adHoc="false"
+                 name="ClarificationFlow"
+                 isExecutable="true"
+                 processType="Public">
+
+    <bpmn2:property id="claimId"               itemSubjectRef="_clar_claimIdItem"               name="claimId"/>
+    <bpmn2:property id="claimantEmail"         itemSubjectRef="_clar_claimantEmailItem"          name="claimantEmail"/>
+    <bpmn2:property id="claimantName"          itemSubjectRef="_clar_claimantNameItem"           name="claimantName"/>
+    <bpmn2:property id="opsComments"           itemSubjectRef="_clar_opsCommentsItem"            name="opsComments"/>
+    <bpmn2:property id="clarificationLoopCount" itemSubjectRef="_clar_clarificationLoopCountItem" name="clarificationLoopCount"/>
+    <bpmn2:property id="clarificationText"     itemSubjectRef="_clar_clarificationTextItem"      name="clarificationText"/>
+
+    <!-- Sequence flows -->
+    <bpmn2:sequenceFlow id="sf_clar_start_to_email" sourceRef="clar_start"              targetRef="clar_script_notify"/>
+    <bpmn2:sequenceFlow id="sf_clar_email_to_task"  sourceRef="clar_script_notify"      targetRef="clar_task_response"/>
+    <bpmn2:sequenceFlow id="sf_clar_task_to_end"    sourceRef="clar_task_response"      targetRef="clar_end"/>
+
+    <!-- Start -->
+    <bpmn2:startEvent id="clar_start" name="Clarification Start">
+      <bpmn2:outgoing>sf_clar_start_to_email</bpmn2:outgoing>
+    </bpmn2:startEvent>
+
+    <!-- Script: Send clarification request email -->
+    <bpmn2:scriptTask id="clar_script_notify" name="Send email - Clarification Requested" scriptFormat="http://www.javascript.com/javascript">
+      <bpmn2:incoming>sf_clar_start_to_email</bpmn2:incoming>
+      <bpmn2:outgoing>sf_clar_email_to_task</bpmn2:outgoing>
+      <bpmn2:script><![CDATA[
+var claimId       = kcontext.getVariable("claimId");
+var claimantEmail = kcontext.getVariable("claimantEmail");
+var claimantName  = kcontext.getVariable("claimantName");
+var opsComments   = kcontext.getVariable("opsComments");
+var loopCount     = kcontext.getVariable("clarificationLoopCount");
+if (loopCount == null) loopCount = 0;
+kcontext.setVariable("clarificationLoopCount", loopCount + 1);
+
+var payload = JSON.stringify({
+  template_id : "clarification_requested",
+  to_email    : claimantEmail,
+  variables   : {
+    claimant_name : claimantName,
+    claim_id      : claimId,
+    ops_message   : opsComments,
+    loop_count    : loopCount + 1,
+    response_url  : "http://your-app/claims/" + claimId + "/clarify"
+  }
+});
+
+var url  = new java.net.URL("http://localhost:3000/internal/send-email");
+var conn = url.openConnection();
+conn.setRequestMethod("POST");
+conn.setRequestProperty("Content-Type", "application/json");
+conn.setDoOutput(true);
+var os = conn.getOutputStream();
+os.write(new java.lang.String(payload).getBytes("UTF-8"));
+os.flush(); os.close();
+var code = conn.getResponseCode();
+print("[EMAIL-CLARIFICATION] claimId=" + claimId + " loop=" + (loopCount+1) + " HTTP=" + code);
+conn.disconnect();
+      ]]></bpmn2:script>
+    </bpmn2:scriptTask>
+
+    <!-- User Task: Claimant submits clarification -->
+    <bpmn2:userTask id="clar_task_response" name="Claimant Clarification">
+      <bpmn2:documentation><![CDATA[
+        Claimant submits additional info requested by Ops.
+        Output clarificationText is stored as process variable.
+        On completion, sub-process exits and parent loops back to Ops Review.
+      ]]></bpmn2:documentation>
+      <bpmn2:incoming>sf_clar_email_to_task</bpmn2:incoming>
+      <bpmn2:outgoing>sf_clar_task_to_end</bpmn2:outgoing>
+      <bpmn2:ioSpecification id="_clar_ioSpec">
+        <bpmn2:dataInput  id="clar_TaskName"    drools:dtype="Object" itemSubjectRef="_clar_TaskNameItem"    name="TaskName"/>
+        <bpmn2:dataInput  id="clar_Skippable"   drools:dtype="Object" itemSubjectRef="_clar_SkippableItem"   name="Skippable"/>
+        <bpmn2:dataInput  id="clar_GroupId"     drools:dtype="Object" itemSubjectRef="_clar_GroupIdItem"     name="GroupId"/>
+        <bpmn2:dataInput  id="clar_Description" drools:dtype="Object" itemSubjectRef="_clar_DescriptionItem" name="Description"/>
+        <bpmn2:dataInput  id="clar_Priority"    drools:dtype="Object" itemSubjectRef="_clar_PriorityItem"    name="Priority"/>
+        <bpmn2:dataOutput id="clar_TextOut"     drools:dtype="String" itemSubjectRef="_clar_clarTextOutputItem" name="clarificationText"/>
+        <bpmn2:inputSet>
+          <bpmn2:dataInputRefs>clar_TaskName</bpmn2:dataInputRefs>
+          <bpmn2:dataInputRefs>clar_Skippable</bpmn2:dataInputRefs>
+          <bpmn2:dataInputRefs>clar_GroupId</bpmn2:dataInputRefs>
+          <bpmn2:dataInputRefs>clar_Description</bpmn2:dataInputRefs>
+          <bpmn2:dataInputRefs>clar_Priority</bpmn2:dataInputRefs>
+        </bpmn2:inputSet>
+        <bpmn2:outputSet>
+          <bpmn2:dataOutputRefs>clar_TextOut</bpmn2:dataOutputRefs>
+        </bpmn2:outputSet>
+      </bpmn2:ioSpecification>
+      <bpmn2:dataInputAssociation>
+        <bpmn2:targetRef>clar_TaskName</bpmn2:targetRef>
+        <bpmn2:assignment>
+          <bpmn2:from xsi:type="bpmn2:tFormalExpression"><![CDATA[Claimant_Clarification]]></bpmn2:from>
+          <bpmn2:to   xsi:type="bpmn2:tFormalExpression">clar_TaskName</bpmn2:to>
+        </bpmn2:assignment>
+      </bpmn2:dataInputAssociation>
+      <bpmn2:dataInputAssociation>
+        <bpmn2:targetRef>clar_Skippable</bpmn2:targetRef>
+        <bpmn2:assignment>
+          <bpmn2:from xsi:type="bpmn2:tFormalExpression"><![CDATA[false]]></bpmn2:from>
+          <bpmn2:to   xsi:type="bpmn2:tFormalExpression">clar_Skippable</bpmn2:to>
+        </bpmn2:assignment>
+      </bpmn2:dataInputAssociation>
+      <bpmn2:dataInputAssociation>
+        <bpmn2:targetRef>clar_GroupId</bpmn2:targetRef>
+        <bpmn2:assignment>
+          <bpmn2:from xsi:type="bpmn2:tFormalExpression"><![CDATA[CLAIMANT]]></bpmn2:from>
+          <bpmn2:to   xsi:type="bpmn2:tFormalExpression">clar_GroupId</bpmn2:to>
+        </bpmn2:assignment>
+      </bpmn2:dataInputAssociation>
+      <bpmn2:dataInputAssociation>
+        <bpmn2:targetRef>clar_Description</bpmn2:targetRef>
+        <bpmn2:assignment>
+          <bpmn2:from xsi:type="bpmn2:tFormalExpression"><![CDATA[Please provide the additional information requested by the Operations team.]]></bpmn2:from>
+          <bpmn2:to   xsi:type="bpmn2:tFormalExpression">clar_Description</bpmn2:to>
+        </bpmn2:assignment>
+      </bpmn2:dataInputAssociation>
+      <bpmn2:dataInputAssociation>
+        <bpmn2:targetRef>clar_Priority</bpmn2:targetRef>
+        <bpmn2:assignment>
+          <bpmn2:from xsi:type="bpmn2:tFormalExpression"><![CDATA[2]]></bpmn2:from>
+          <bpmn2:to   xsi:type="bpmn2:tFormalExpression">clar_Priority</bpmn2:to>
+        </bpmn2:assignment>
+      </bpmn2:dataInputAssociation>
+      <bpmn2:dataOutputAssociation>
+        <bpmn2:sourceRef>clar_TextOut</bpmn2:sourceRef>
+        <bpmn2:targetRef>clarificationText</bpmn2:targetRef>
+      </bpmn2:dataOutputAssociation>
+      <bpmn2:potentialOwner>
+        <bpmn2:resourceAssignmentExpression>
+          <bpmn2:formalExpression>#{claimantEmail}</bpmn2:formalExpression>
+        </bpmn2:resourceAssignmentExpression>
+      </bpmn2:potentialOwner>
+    </bpmn2:userTask>
+
+    <!-- End -->
+    <bpmn2:endEvent id="clar_end" name="Clarification Done">
+      <bpmn2:incoming>sf_clar_task_to_end</bpmn2:incoming>
+    </bpmn2:endEvent>
+
+  </bpmn2:process>
+
+  <bpmndi:BPMNDiagram id="clar_diagram">
+    <bpmndi:BPMNPlane bpmnElement="SubProcess.ClarificationFlow">
+      <bpmndi:BPMNShape id="shape_clar_start"   bpmnElement="clar_start">          <dc:Bounds x="100" y="200" width="56"  height="56"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="shape_clar_notify"  bpmnElement="clar_script_notify">  <dc:Bounds x="220" y="188" width="160" height="60"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="shape_clar_task"    bpmnElement="clar_task_response">  <dc:Bounds x="450" y="184" width="160" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="shape_clar_end"     bpmnElement="clar_end">            <dc:Bounds x="680" y="200" width="56"  height="56"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="e_clar_1" bpmnElement="sf_clar_start_to_email"><di:waypoint x="156" y="228"/><di:waypoint x="220" y="218"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="e_clar_2" bpmnElement="sf_clar_email_to_task"> <di:waypoint x="380" y="218"/><di:waypoint x="450" y="224"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="e_clar_3" bpmnElement="sf_clar_task_to_end">   <di:waypoint x="610" y="224"/><di:waypoint x="680" y="228"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+
+</bpmn2:definitions>
